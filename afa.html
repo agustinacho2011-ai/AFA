@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Scoreboard Overlay</title>
+<style>
+  :root{
+    --bg: rgba(0,0,0,0);
+    --panel-bg: rgba(6,6,6,0.75);
+    --accent: #e63946;
+    --text: #ffffff;
+    --muted: rgba(255,255,255,0.7);
+    --shadow: 0 6px 18px rgba(0,0,0,0.6);
+    --score-font: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  }
+  html,body{height:100%;margin:0;background:var(--bg);font-family:var(--score-font);}
+  .wrap{
+    width:100vw;height:100vh;display:flex;align-items:flex-start;justify-content:center;
+    pointer-events:none; /* permite click-through en OBS si lo deseas */
+  }
+
+  .bar{
+    margin-top:30px;
+    width:92%;max-width:1800px;
+    background:linear-gradient(180deg, rgba(0,0,0,0.4), rgba(0,0,0,0.25));
+    padding:12px;border-radius:10px;display:flex;align-items:center;justify-content:space-between;
+    box-shadow:var(--shadow);pointer-events:auto;
+  }
+
+  .teams{
+    display:flex;align-items:center;gap:18px;
+  }
+  .team{
+    display:flex;flex-direction:column;align-items:center;min-width:240px;
+  }
+  .team .name{font-size:22px;color:var(--muted);letter-spacing:0.6px;}
+  .score{
+    font-size:72px;color:var(--text);font-weight:700;line-height:0.9;margin-top:4px;
+    text-shadow: 0 4px 14px rgba(0,0,0,0.6);
+  }
+
+  .center{
+    display:flex;flex-direction:column;align-items:center;gap:6px;
+    min-width:320px;
+  }
+  .time{
+    font-size:40px;color:var(--text);font-weight:700;padding:6px 12px;border-radius:8px;
+    background:var(--panel-bg);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+  }
+  .half{
+    font-size:14px;color:var(--muted);
+  }
+
+  .logo{
+    height:64px;width:auto;margin-right:8px;opacity:0.95;
+  }
+
+  .bottom{
+    position:fixed;left:0;right:0;bottom:18px;text-align:center;font-size:16px;color:var(--muted);
+    pointer-events:none;
+  }
+
+  /* Responsive smaller screens */
+  @media (max-width:900px){
+    .bar{flex-direction:column;gap:10px;align-items:center;padding:10px;}
+    .teams{gap:10px}
+    .team{min-width:160px}
+    .score{font-size:46px}
+    .time{font-size:28px}
+    .logo{height:44px}
+  }
+
+  /* small helper UI when opened in browser (visible if ?controls=1) */
+  .controls{
+    position:fixed; right:12px; top:12px; background:rgba(0,0,0,0.55); color:#fff; padding:10px;border-radius:8px;
+    font-size:13px; text-align:left; z-index:9999; pointer-events:auto;
+  }
+  .btn{display:inline-block;padding:6px 8px;margin:4px;border-radius:6px;background:rgba(255,255,255,0.06);cursor:pointer}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar" id="bar">
+    <div class="teams">
+      <div class="team" id="teamA">
+        <div class="name" id="nameA">TEAM A</div>
+        <div class="score" id="scoreA">0</div>
+      </div>
+      <div class="center">
+        <div class="time" id="timer">00:00</div>
+        <div class="half" id="state">LIVE</div>
+      </div>
+      <div class="team" id="teamB">
+        <div class="name" id="nameB">TEAM B</div>
+        <div class="score" id="scoreB">0</div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <img id="logoImg" class="logo" src="" alt="" style="display:none"/>
+    </div>
+  </div>
+</div>
+
+<div class="bottom" id="bottomText">Roblox MPS</div>
+
+<!-- optional controls visible in browser for quick use (enable with ?controls=1) -->
+<div id="controls" class="controls" style="display:none;">
+  <div style="font-weight:700;margin-bottom:6px;">Controles (teclado)</div>
+  <div>Q / W: - / + Gol Equipo A</div>
+  <div>O / P: - / + Gol Equipo B</div>
+  <div>Space: Iniciar/Pausar tiempo</div>
+  <div>R: Reset</div>
+  <div>N: Editar nombres</div>
+  <div>T: Alterna logo</div>
+  <hr style="opacity:0.12;margin:6px 0;">
+  <div style="margin-top:6px;">
+    <span class="btn" onclick="addGoalA()">+ Gol A</span>
+    <span class="btn" onclick="addGoalB()">+ Gol B</span>
+    <span class="btn" onclick="toggleStart()">Start/Pause</span>
+    <span class="btn" onclick="resetTimer()">Reset</span>
+  </div>
+</div>
+
+<script>
+/* ===== Utilities to read URL params ===== */
+function getParams(){
+  const p = {};
+  location.search.substring(1).split("&").forEach(function(pair){
+    if(!pair) return;
+    const [k,v] = pair.split("=");
+    p[decodeURIComponent(k)] = v === undefined ? "" : decodeURIComponent(v);
+  });
+  return p;
+}
+
+/* ===== State ===== */
+const params = getParams();
+let teamA = params.teamA || params.team || "TEAM A";
+let teamB = params.teamB || "TEAM B";
+let scoreA = parseInt(params.scoreA||params.score||"0") || 0;
+let scoreB = parseInt(params.scoreB||"scoreB"||"0") || 0;
+let bottomText = params.bottom || "Roblox MPS";
+let logoUrl = params.logo || "";
+let mode = params.mode || "stopwatch"; // or "countdown"
+let duration = parseInt(params.duration||"0") || 0; // seconds for countdown
+let running = false;
+let elapsed = parseInt(params.startAt||"0") || 0; // seconds elapsed (for stopwatch) or remaining (countdown)
+if(mode === "countdown" && duration>0 && !elapsed) elapsed = duration;
+
+/* ===== DOM bindings ===== */
+const nameAel = document.getElementById('nameA');
+const nameBel = document.getElementById('nameB');
+const scoreAel = document.getElementById('scoreA');
+const scoreBel = document.getElementById('scoreB');
+const timerEl = document.getElementById('timer');
+const stateEl = document.getElementById('state');
+const bottomEl = document.getElementById('bottomText');
+const logoImg = document.getElementById('logoImg');
+const controlsEl = document.getElementById('controls');
+
+/* initialize from params */
+nameAel.textContent = teamA;
+nameBel.textContent = teamB;
+scoreAel.textContent = scoreA;
+scoreBel.textContent = scoreB;
+bottomEl.textContent = bottomText;
+if(logoUrl){ logoImg.src = logoUrl; logoImg.style.display = 'block'; }
+
+/* show controls if requested */
+if(params.controls === '1' || params.controls === 'true') controlsEl.style.display = 'block';
+
+/* ===== Timer logic ===== */
+let tickInterval = null;
+function formatTime(s){
+  if(s < 0) s = 0;
+  const mm = Math.floor(s/60);
+  const ss = Math.floor(s%60);
+  return String(mm).padStart(2,'0')+":"+String(ss).padStart(2,'0');
+}
+function updateTimerDisplay(){
+  if(mode === 'stopwatch'){
+    timerEl.textContent = formatTime(elapsed);
+  } else {
+    timerEl.textContent = formatTime(elapsed);
+  }
+}
+function startTick(){
+  if(tickInterval) return;
+  tickInterval = setInterval(()=>{
+    if(mode === 'stopwatch'){
+      elapsed += 1;
+      updateTimerDisplay();
+    } else if(mode === 'countdown'){
+      elapsed -= 1;
+      updateTimerDisplay();
+      if(elapsed <= 0){
+        stopTick();
+        stateEl.textContent = 'FINAL';
+        // small visual flash
+        timerEl.style.transition = 'transform 0.15s';
+        timerEl.style.transform = 'scale(1.06)';
+        setTimeout(()=> timerEl.style.transform = 'scale(1)',200);
+      }
+    }
+  }, 1000);
+}
+function stopTick(){
+  if(tickInterval){ clearInterval(tickInterval); tickInterval = null; }
+}
+function toggleStart(){
+  running = !running;
+  if(running){
+    stateEl.textContent = 'LIVE';
+    startTick();
+  } else {
+    stateEl.textContent = 'PAUSED';
+    stopTick();
+  }
+}
+function resetTimer(){
+  stopTick(); running = false;
+  if(mode === 'stopwatch') elapsed = 0;
+  else if(mode === 'countdown') elapsed = duration || 0;
+  stateEl.textContent = 'RESET';
+  updateTimerDisplay();
+  setTimeout(()=> stateEl.textContent = 'PAUSED', 700);
+}
+
+/* ===== Score control functions ===== */
+function addGoalA(){ scoreA = Math.max(0, scoreA+1); scoreAel.textContent = scoreA; }
+function remGoalA(){ scoreA = Math.max(0, scoreA-1); scoreAel.textContent = scoreA; }
+function addGoalB(){ scoreB = Math.max(0, scoreB+1); scoreBel.textContent = scoreB; }
+function remGoalB(){ scoreB = Math.max(0, scoreB-1); scoreBel.textContent = scoreB; }
+
+/* ===== Keyboard shortcuts ===== */
+document.addEventListener('keydown', (e)=>{
+  const k = e.key.toLowerCase();
+  if(k === 'q'){ remGoalA(); }
+  if(k === 'w'){ addGoalA(); }
+  if(k === 'o'){ remGoalB(); }
+  if(k === 'p'){ addGoalB(); }
+  if(k === ' '){ e.preventDefault(); toggleStart(); }
+  if(k === 'r'){ resetTimer(); }
+  if(k === 't'){ // toggle logo
+    if(logoImg.style.display === 'none') logoImg.style.display = 'block';
+    else logoImg.style.display = 'none';
+  }
+  if(k === 'n'){ // edit names
+    const a = prompt("Nombre equipo A:", nameAel.textContent);
+    const b = prompt("Nombre equipo B:", nameBel.textContent);
+    if(a!==null) nameAel.textContent = a;
+    if(b!==null) nameBel.textContent = b;
+  }
+});
+
+/* ===== Initialize elapsed logic and display ===== */
+if(mode === 'stopwatch'){
+  elapsed = elapsed || 0;
+  stateEl.textContent = 'PAUSED';
+} else {
+  // countdown
+  elapsed = elapsed || duration || 0;
+  stateEl.textContent = 'PAUSED';
+}
+updateTimerDisplay();
+
+/* Expose some functions to console for manual control */
+window.addGoalA = addGoalA;
+window.addGoalB = addGoalB;
+window.remGoalA = remGoalA;
+window.remGoalB = remGoalB;
+window.toggleStart = toggleStart;
+window.resetTimer = resetTimer;
+
+/* Prevent text selection and context menu when used as overlay */
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('selectstart', e => e.preventDefault());
+
+/* Optional: auto-start if param autostart=1 */
+if(params.autostart === '1' || params.autostart === 'true'){ toggleStart(); }
+
+/* Allow dynamic update via simple URL message passing (optional) */
+/* If OBS or external tool can call: overlay.html?cmd=set&teamA=X (you can implement fetch-based API) */
+/* For now keep simple and local */
+</script>
+</body>
+</html>
